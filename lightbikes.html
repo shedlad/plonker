@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plonker 2027</title>
+<meta name="claude:search" content="Plonker 2027 is a top-down lightbike arcade game for one to four players sharing one keyboard. Each rider steers a bike that leaves a wall of coloured light, using three keys: left, boost and right, turning in smooth curves. Hit a wall and you and your wall vanish; the last rider left wins the round. Dark arena with glowing trails, in the style of Tron light cycles or Curve Fever.">
+
+<!--
+  ====================================================================
+  PLONKER 2027: HOW TO TWEAK THIS GAME
+  ====================================================================
+  1. Open this file in a code editor (VS Code is free and works well).
+  2. Open the same file in your web browser (double-click it).
+  3. Change something, save, then refresh the browser. That's the loop.
+
+  Broke it? A red box shows the message and line number. Undo and retry.
+
+  The file has three parts:
+    CSS         how the page looks          (between the style tags)
+    HTML        what is on the page         (short, in the middle)
+    JavaScript  how the game behaves        (the rest: the fun part)
+
+  Search for "TWEAK 1", "TWEAK 2" and so on. They get harder as they go.
+    TWEAK 1  Make the bikes faster                 change a number
+    TWEAK 2  Make boost ridiculous                 change some numbers
+    TWEAK 3  Recolour the riders                   change some text
+    TWEAK 4  Move somebody's keys                  change some text
+    TWEAK 5  Make the bikes twitchy or sluggish    change a number
+    TWEAK 6  Leave crashed walls standing          switch a line off
+    TWEAK 7  Refuel when your wall gets hit        switch a line on
+    TWEAK 8  Give every wall a maximum length      switch a line on
+    TWEAK 9  Add your own leaderboard              copy a line, change it
+-->
+
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 14px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    background: #0b2027; color: #e8f6f5; color-scheme: dark;
+    font: 500 16px/1.4 "Avenir Next", system-ui, sans-serif;
+  }
+
+  /* The four rider panels. --c is each rider's colour, set by the JavaScript. */
+  #panels, #arena { width: min(100%, 1280px, (100vh - 172px) * 16 / 9); min-width: min(100%, 560px); }
+  #panels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .panel { padding: 8px 12px 10px; background: #12303a; border-radius: 6px; }
+  .panel.in { background: color-mix(in srgb, var(--c) 24%, #12303a); }
+  .panel.out { opacity: .4; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .name {
+    font: inherit; font-weight: 700; font-size: 19px; color: var(--c); opacity: 1;
+    width: 100%; min-width: 0; padding: 0; background: none; border: 0; border-bottom: 2px dotted; border-radius: 0; text-overflow: ellipsis;
+  }
+  .name:disabled { border-color: transparent; }
+  .name:focus { outline: 0; border-bottom-style: solid; }
+  .score { font-weight: 700; font-size: 24px; line-height: 1.1; }
+  .keys { display: flex; gap: 4px; margin-top: 4px; }
+  kbd {
+    font: inherit; font-size: 15px; min-width: 30px; padding: 2px 6px; text-align: center;
+    background: #0b2027; border-radius: 4px; box-shadow: 0 2px 0 #06141a;
+  }
+  kbd.down { background: var(--c); color: #06141a; }
+  .status { font-size: 14px; white-space: nowrap; margin-top: 4px; }
+
+  .tank { height: 8px; margin-top: 4px; background: #0b2027; border-radius: 4px; overflow: hidden; }
+  .fuel { height: 100%; background: var(--c); }
+
+  #arena { position: relative; }
+  canvas { display: block; width: 100%; border-radius: 6px; }
+  #overlay {
+    position: absolute; inset: 0; padding: 16px;
+    display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px;
+    overflow-y: auto; text-align: center; text-shadow: 0 2px 10px #06141a;
+  }
+  #overlay.dim { background: #06141ab8; }
+  #overlay[hidden] { display: none; }
+  h1 { margin: 0; font-size: clamp(34px, 8vw, 88px); line-height: 1; }
+  #hint { margin: 0; max-width: 34em; font-size: 18px; white-space: pre-line; }
+  #menu { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  h1.small { font-size: clamp(30px, 5vw, 60px); }
+  #boards { width: 100%; max-width: 1000px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  #boards[hidden] { display: none; }
+  .board { padding: 10px 14px; background: #12303ae6; border-radius: 6px; text-align: left; text-shadow: none; }
+  .board h2 { font-size: 17px; margin-bottom: 4px; }
+  .board p { margin: 0; font-size: 15px; }
+  .board ol { margin: 0; padding: 0; list-style: none; }
+  .board li { display: flex; gap: 8px; padding: 2px 0; font-size: 16px; }
+  .board .top { font-weight: 700; color: #ffe08a; }
+  .board .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #menu[hidden] { display: none; }
+  button, select {
+    max-width: 100%; font: inherit; color: inherit; min-height: 44px; padding: 8px 18px;
+    background: #1c4653; border: 0; border-radius: 6px; cursor: pointer;
+  }
+  button:hover, select:hover { background: #265c6c; }
+  button:focus-visible, select:focus-visible { outline: 3px solid #e8f6f5; outline-offset: 2px; }
+  dialog {
+    width: min(94vw, 900px); max-height: 90vh; padding: 20px 24px 24px;
+    background: #12303a; color: #e8f6f5; border: 0; border-radius: 8px;
+  }
+  dialog::backdrop { background: #06141acc; }
+  h2 { margin: 0; font-size: 30px; } h3 { margin: 20px 0 4px; font-size: 19px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid #265c6c; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  #error { position: fixed; inset: auto 0 0 0; padding: 16px; background: #b3182d; color: #fff; font-size: 18px; }
+  @media (max-width: 760px) { #panels, #boards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+
+<div id="panels"></div>
+<div id="arena">
+  <canvas id="canvas"></canvas>
+  <div id="overlay">
+    <h1 id="title"></h1>
+    <p id="hint"></p>
+    <div id="menu">
+      <button id="seats"></button>
+      <button id="gridButton"></button>
+      <select id="arenaList" aria-label="Arena"></select>
+      <button id="load">Load arena</button>
+      <button id="openStats">Stats</button>
+      <input id="file" type="file" accept=".json" hidden>
+    </div>
+    <div id="boards"></div>
+  </div>
+</div>
+
+<datalist id="knownNames"></datalist>
+<dialog id="statsBox">
+  <div class="row"><h2>Lifetime stats</h2><button id="closeStats">Close</button></div>
+  <p id="statsNote"></p>
+  <div id="statsTables">
+    <div class="scroll"><table id="totals"></table></div>
+    <h3>Who crashed into whose wall</h3>
+    <div class="scroll"><table id="killTable"></table></div>
+    <p><button id="reset"></button></p>
+  </div>
+</dialog>
+
+<!-- This small script comes first so it can report mistakes in the big one. -->
+<script>
+  window.onerror = function (message, file, line) {
+    const box = document.createElement("div");
+    box.id = "error";
+    box.textContent = "Line " + line + ": " + message;
+    document.body.append(box);
+  };
+</script>
+
+<script>
+// =====================================================================
+// PART 1: SETTINGS
+// Everything here is safe to play with.
+// =====================================================================
+
+const SETTINGS = {
+  // TWEAK 1: how far a bike travels each second, in pixels. Try 400.
+  // (The arena is 1600 pixels wide and 900 high.)
+  speed: 250,
+
+  // TWEAK 5: how sharply bikes steer, in degrees each second. A full
+  // circle is 360. Try 400 for twitchy, or 100 for a canal boat.
+  turnSpeed: 200,
+
+  // TWEAK 2: boosting makes you this many times faster. Try 4.
+  boostMultiplier: 1.5,
+  fuelSeconds: 2,         // how long a full tank lasts
+  fuelRefill: 0,          // fuel you get back per second. Try 0.2.
+
+  lineWidth: 3,           // how thick the walls of light are, in pixels
+  bikeSize: 1.4,          // how big the bikes look. It doesn't change crashes.
+
+  placePoints: [3, 2, 1, 0],  // points for finishing 1st, 2nd, 3rd and 4th
+  bonusPoints: 1,             // when somebody else crashes into your wall
+  pointsToWin: 15,            // reach this many and you win the game
+
+  leaderboardSize: 5,         // how many names each leaderboard shows
+  roundsToQualify: 10,        // finished rounds you need before you appear on them
+
+  soundOn: true,          // true or false
+};
+
+// A list of riders. Each one is an "object": a bundle of named values.
+//
+// TWEAK 3: pick a new colour for somebody, and change "name" to match.
+//          (People type their own names on the menu. This is the backup.)
+//          (Search the web for "colour picker" to get codes like #35e0ff.)
+// TWEAK 4: change the keys. Letters are "KeyA" to "KeyZ", numbers are
+//          "Digit0" to "Digit9". Make sure no two riders share a key!
+const RIDERS = [
+  { name: "Blue",   colour: "#35e0ff", left: "KeyQ",      boost: "KeyW",    right: "KeyE" },
+  { name: "Orange", colour: "#ff8a1f", left: "KeyV",      boost: "KeyB",    right: "KeyN" },
+  { name: "Pink",   colour: "#ff4f9a", left: "KeyI",      boost: "KeyO",    right: "KeyP" },
+  { name: "Lime",   colour: "#b9f53d", left: "ArrowLeft", boost: "ArrowUp", right: "ArrowRight" },
+];
+
+
+// =====================================================================
+// PART 2: THE GAME'S MEMORY
+// "const" never gets replaced. "let" can change as the game runs.
+// =====================================================================
+
+const WIDTH = 1600;
+const HEIGHT = 900;
+
+// Which way each starting direction points, in degrees. It works like a
+// compass: 0 is up, and the numbers go up as you turn right (clockwise).
+const HEADINGS = { up: 0, right: 90, down: 180, left: 270 };
+
+// The plain arena. Arenas made in the arena editor have this same shape,
+// with lines in the "walls" list like { x1: 400, y1: 200, x2: 400, y2: 700 }.
+const OPEN_ARENA = {
+  name: "Open arena",
+  walls: [],
+  starts: [
+    { x: 240,  y: 180, dir: "right" },
+    { x: 1360, y: 180, dir: "down" },
+    { x: 1360, y: 720, dir: "left" },
+    { x: 240,  y: 720, dir: "up" },
+  ],
+};
+const SOLID = "solid";      // what we "hit" when it is the arena itself, not a rider
+
+let arenas = [];            // every arena we can choose from
+let loadedArenas = [];      // ones opened with the "Load arena" button
+let arenaChoice = "";       // the name picked on the menu, or "" for a random one
+let arena = OPEN_ARENA;     // the one we are using
+let arenaProblem = "";      // what went wrong with the last arena file, if anything
+
+let phase = "menu";    // "menu", "countdown", "racing", "roundOver" or "matchOver"
+let timer = 0;         // seconds left in the countdown or the round-over pause
+let paused = false;
+let fillWithComputers = true;
+let showGrid = loadFromBrowser("lightbikes.grid", true);   // remembered from last time
+let bikes = [];        // the bikes in this round
+
+const joined = [false, false, false, false];  // which riders are people
+const scores = [0, 0, 0, 0];                  // points so far in this game
+let champion = null;                          // the bike that won the game
+
+
+// =====================================================================
+// PART 3: THE RULES
+// =====================================================================
+
+function startMatch() {
+  scores.fill(0);
+  champion = null;
+  startRound();
+}
+
+function startRound() {
+  pickArena();
+  // Deal out the starting places in a random order, like shuffled cards.
+  const starts = shuffle(arena.starts);
+
+  bikes = [];
+  for (let i = 0; i < RIDERS.length; i++) {
+    if (!joined[i] && !fillWithComputers) continue;   // empty seat, so skip it
+
+    const start = starts[i];
+    const bike = {
+      rider: RIDERS[i],
+      seat: i,
+      isComputer: !joined[i],
+      name: joined[i] ? nameFor(i) : RIDERS[i].name,
+      roundPoints: 0,          // points won in this round
+      kills: [],               // the bikes that crashed into our wall
+      x: start.x,
+      y: start.y,
+      heading: HEADINGS[start.dir],
+      alive: true,
+      steer: 0,                // -1 = turning left, 0 = straight on, 1 = turning right
+      degreesSaved: 0,         // part of a degree, saved up until it makes a whole one
+      fuel: SETTINGS.fuelSeconds,
+      isBoosting: false,
+      thinkTimer: 0,           // only used by computer riders
+      // Our wall is a list of points, joined up like a dot-to-dot.
+      // The last point is always where the bike is now.
+      wall: [{ x: start.x, y: start.y }, { x: start.x, y: start.y }],
+      wallRemoved: false,
+      wallOpacity: 1,          // fades to 0 once the wall is removed
+    };
+    bikes.push(bike);
+  }
+
+  phase = "countdown";
+  timer = 3;
+  refreshPage();
+}
+
+// Gives back a shuffled copy of a list. Working from the end, each item swaps
+// places with a random one at or before it, so every order is equally likely.
+function shuffle(list) {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+// Runs about 60 times a second. "seconds" is the time since last time.
+function update(seconds) {
+  if (phase === "countdown") {
+    timer -= seconds;
+    if (timer <= 0) phase = "racing";
+    refreshPage();
+  } else if (phase === "racing") {
+    const racing = bikes.filter(bike => bike.alive);
+    for (const bike of racing) {
+      if (bike.alive) moveBike(bike, seconds);
+    }
+    scorePlaces(racing.filter(bike => !bike.alive));
+    checkForWinner();
+    refreshPage();             // keeps the fuel bars moving
+  } else if (phase === "roundOver") {
+    timer -= seconds;
+    if (timer <= 0) startRound();
+  }
+
+  // Fade out the walls of anyone who has crashed.
+  for (const bike of bikes) {
+    if (bike.wallRemoved) bike.wallOpacity = Math.max(0, bike.wallOpacity - seconds * 2.5);
+  }
+}
+
+function moveBike(bike, seconds) {
+  if (bike.isComputer) computerThinks(bike, seconds);
+  else readKeys(bike);
+
+  let speed = SETTINGS.speed;
+  if (bike.isBoosting) {
+    speed = speed * SETTINGS.boostMultiplier;
+    bike.fuel = Math.max(0, bike.fuel - seconds);
+    if (bike.fuel === 0) bike.isBoosting = false;
+  } else if (!keysDown.has(bike.rider.boost)) {      // let go of the key to refill
+    bike.fuel = Math.min(SETTINGS.fuelSeconds, bike.fuel + SETTINGS.fuelRefill * seconds);
+  }
+
+  // Take lots of tiny steps. One big one could jump clean over a thin wall.
+  const distance = speed * seconds;
+  const steps = Math.ceil(distance / Math.min(3, SETTINGS.lineWidth));
+  for (let i = 0; i < steps && bike.alive; i++) {
+    steerBike(bike, seconds / steps);
+    moveOneStep(bike, distance / steps);
+  }
+}
+
+// Turns the bike one whole degree at a time.
+function steerBike(bike, seconds) {
+  bike.degreesSaved += SETTINGS.turnSpeed * seconds;
+  while (bike.degreesSaved >= 1) {
+    bike.degreesSaved -= 1;
+    bike.heading = (bike.heading + bike.steer + 360) % 360;   // stay between 0 and 359
+  }
+}
+
+function moveOneStep(bike, distance) {
+  // Remember sin and cos from school? They turn an angle into
+  // "how far across" and "how far down".
+  const angle = toRadians(bike.heading);
+  bike.x += Math.sin(angle) * distance;
+  bike.y -= Math.cos(angle) * distance;      // minus, because y gets smaller going up
+  buildWall(bike);
+
+  // Did the fronts of two lines meet, head to head? You both go, and nobody gets a bonus.
+  const other = bikes.find(b => b !== bike && b.alive && distanceBetween(b, bike) < SETTINGS.lineWidth);
+  if (other) {
+    crash(bike, other);
+    crash(other, bike);
+    return;       // "return" leaves the function early
+  }
+
+  const hit = whatDidWeHit(bike);
+  if (hit === null) return;                  // nothing, so carry on
+  if (hit === SOLID) {
+    crash(bike, null);
+    return;
+  }
+  crash(bike, hit);
+  if (hit !== bike) {                        // no prizes for hitting your own wall
+    hit.kills.push(bike);
+    addPoints(hit, SETTINGS.bonusPoints);
+  }
+}
+
+function buildWall(bike) {
+  // Drag the last point along with the bike...
+  const last = bike.wall[bike.wall.length - 1];
+  const previous = bike.wall[bike.wall.length - 2];
+  last.x = bike.x;
+  last.y = bike.y;
+  // ...and once it is 12 pixels from the one before, leave it there and add another.
+  if (distanceBetween(last, previous) >= 12) bike.wall.push({ x: bike.x, y: bike.y });
+
+  // TWEAK 8: remove the // from the next line to limit wall length.
+  // if (bike.wall.length > 40) bike.wall.shift();
+}
+
+// Gives back null (nothing), SOLID (the arena), or the bike whose wall we hit.
+// Only the front of the bike's own line counts. The bike picture is just decoration.
+function whatDidWeHit(bike) {
+  // bike.x and bike.y are the middle of the line's rounded front, so it
+  // reaches half a line's width further. The walls have a thickness too.
+  const reach = SETTINGS.lineWidth / 2;
+
+  const edge = EDGE_WIDTH / 2 + reach;
+  if (bike.x < edge || bike.x > WIDTH - edge || bike.y < edge || bike.y > HEIGHT - edge) return SOLID;
+
+  for (const wall of arena.walls) {
+    if (distanceToLine(bike.x, bike.y, wall.x1, wall.y1, wall.x2, wall.y2) < SOLID_WIDTH / 2 + reach) return SOLID;
+  }
+
+  const touching = SETTINGS.lineWidth / 2 + reach;
+  for (const owner of bikes) {
+    if (owner.wallRemoved) continue;
+    const points = owner.wall;
+    // We are always touching the newest bit of our own wall, so leave that out.
+    const end = owner === bike ? points.length - 4 : points.length - 1;
+    for (let i = 0; i < end; i++) {
+      if (distanceToLine(bike.x, bike.y, points[i].x, points[i].y, points[i + 1].x, points[i + 1].y) < touching) {
+        return owner;
+      }
+    }
+  }
+  return null;
+}
+
+// "owner" is the bike whose wall was hit, or null for the arena itself.
+function crash(bike, owner) {
+  bike.alive = false;
+
+  // TWEAK 6: put // at the start of the next line, and walls stay standing
+  // after a crash. The arena gets very crowded, very quickly.
+  removeWall(bike);
+
+  // TWEAK 7: remove the // below to reward the rider whose wall was hit.
+  // if (owner !== null && owner !== bike) owner.fuel = SETTINGS.fuelSeconds;
+
+  playSound(160, 40, 0.4);
+  refreshPage();
+}
+
+function removeWall(bike) {
+  bike.wallRemoved = true;      // from now on it can't be hit, and it fades away
+}
+
+function addPoints(bike, points) {
+  bike.roundPoints += points;
+  scores[bike.seat] += points;
+  refreshPage();
+}
+
+// "crashed" lists the bikes that went out just now. It is usually empty or
+// just one bike. If two go out at the same moment, they share the lower place.
+function scorePlaces(crashed) {
+  const stillRacing = bikes.filter(bike => bike.alive).length;
+  const place = stillRacing + crashed.length;
+  for (const bike of crashed) {
+    addPoints(bike, SETTINGS.placePoints[place - 1]);   // lists count from 0, so 1st is [0]
+  }
+}
+
+function checkForWinner() {
+  const survivors = bikes.filter(bike => bike.alive);
+  if (survivors.length > 1) return;
+  if (survivors.length === 1) addPoints(survivors[0], SETTINGS.placePoints[0]);
+
+  phase = "roundOver";
+  timer = 4;
+
+  // Has anybody won the whole game? If the leaders are level, play on.
+  const best = Math.max(...bikes.map(bike => scores[bike.seat]));
+  const leaders = bikes.filter(bike => scores[bike.seat] === best);
+  if (best >= SETTINGS.pointsToWin && leaders.length === 1) {
+    champion = leaders[0];
+    phase = "matchOver";
+  }
+  recordRound();
+  refreshPage();
+}
+
+function setBoost(bike, on) {
+  if (on === bike.isBoosting) return;        // no change
+  if (on && bike.fuel <= 0) return;          // empty tank
+  bike.isBoosting = on;
+  if (on) playSound(220, 700, 0.25);
+}
+
+// ----- A little bit of geometry -----
+
+function toRadians(degrees) {
+  return degrees * Math.PI / 180;            // JavaScript measures angles in radians
+}
+
+function distanceBetween(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);   // Pythagoras does the work
+}
+
+// How far is the point (x, y) from the nearest part of a line?
+function distanceToLine(x, y, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lengthSquared = dx * dx + dy * dy;
+  // "along" is how far down the line the nearest spot is: 0 = start, 1 = end.
+  let along = 0;
+  if (lengthSquared > 0) along = ((x - x1) * dx + (y - y1) * dy) / lengthSquared;
+  along = Math.max(0, Math.min(1, along));
+  const gapX = x - (x1 + dx * along);
+  const gapY = y - (y1 + dy * along);
+  return Math.sqrt(gapX * gapX + gapY * gapY);
+}
+
+
+// =====================================================================
+// PART 4: THE COMPUTER RIDERS
+// Not clever: they look along a fan of angles, like headlights, and
+// steer towards whichever way has the most open space.
+// =====================================================================
+
+const LOOK_ANGLES = [0, -20, 20, -45, 45, -75, 75, -110, 110];
+
+function computerThinks(bike, seconds) {
+  // Have a think about 15 times a second, not every frame.
+  bike.thinkTimer -= seconds;
+  if (bike.thinkTimer > 0) return;
+  bike.thinkTimer = 0.05 + Math.random() * 0.03;
+
+  const ahead = lookAhead(bike, bike.heading);
+  if (ahead > 260) {
+    // Plenty of room: mostly go straight, wander a bit, sometimes boost.
+    if (Math.random() < 0.08) bike.steer = Math.floor(Math.random() * 3) - 1;
+    if (Math.random() < 0.7) bike.steer = 0;
+    setBoost(bike, ahead > 500 && (bike.isBoosting || Math.random() < 0.02));
+    return;
+  }
+
+  setBoost(bike, false);
+  let bestAngle = 0;
+  let bestSpace = ahead;
+  for (const angle of LOOK_ANGLES) {
+    const space = lookAhead(bike, bike.heading + angle);
+    if (space > bestSpace * 1.1) {
+      bestSpace = space;
+      bestAngle = angle;
+    }
+  }
+  bike.steer = Math.sign(bestAngle);        // Math.sign gives -1, 0 or 1
+}
+
+// How far could we go in this direction before hitting something?
+function lookAhead(bike, heading) {
+  const dx = Math.sin(toRadians(heading));
+  const dy = -Math.cos(toRadians(heading));
+
+  // Distance to the edge of the arena
+  let nearest = Infinity;
+  if (dx > 0) nearest = Math.min(nearest, (WIDTH - bike.x) / dx);
+  if (dx < 0) nearest = Math.min(nearest, -bike.x / dx);
+  if (dy > 0) nearest = Math.min(nearest, (HEIGHT - bike.y) / dy);
+  if (dy < 0) nearest = Math.min(nearest, -bike.y / dy);
+
+  // Distance to each wall, if our line of sight crosses it
+  function check(x1, y1, x2, y2) {
+    const wallX = x2 - x1;
+    const wallY = y2 - y1;
+    const cross = dx * wallY - dy * wallX;
+    if (cross === 0) return;                 // running side by side, so never meets
+    const distance = ((x1 - bike.x) * wallY - (y1 - bike.y) * wallX) / cross;
+    const along = ((x1 - bike.x) * dy - (y1 - bike.y) * dx) / cross;
+    if (distance > 0 && along >= 0 && along <= 1) nearest = Math.min(nearest, distance);
+  }
+
+  for (const wall of arena.walls) check(wall.x1, wall.y1, wall.x2, wall.y2);
+  for (const owner of bikes) {
+    if (owner.wallRemoved) continue;
+    const points = owner.wall;
+    const end = owner === bike ? points.length - 4 : points.length - 1;
+    for (let i = 0; i < end; i++) check(points[i].x, points[i].y, points[i + 1].x, points[i + 1].y);
+  }
+  return nearest;
+}
+
+
+// =====================================================================
+// PART 5: THE KEYBOARD
+// Hold left or right to steer, and hold boost to boost. Some keyboards
+// lose track when lots of keys are held at once. If yours does, move the
+// keys around (TWEAK 4) or plug in a second keyboard.
+// =====================================================================
+
+const keysDown = new Set();     // every key being held right now
+
+window.addEventListener("keydown", function (event) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;   // leave Cmd+R etc. alone
+  if (statsBox.open) return;                                    // reading the stats
+  if (event.target.tagName === "INPUT") {                       // typing a name
+    if (event.key === "Enter" || event.key === "Escape") event.target.blur();
+    return;
+  }
+  const key = event.code;
+  const isGameKey = key === "Space" || RIDERS.some(r => [r.left, r.boost, r.right].includes(key));
+  if (isGameKey) event.preventDefault();                        // no page scrolling
+  if (event.repeat) return;                                     // ignore held-down keys
+
+  keysDown.add(key);
+  if (key === "Space") pressedSpace();
+  if (key === "Escape") { goToMenu(); }
+
+  for (let i = 0; i < RIDERS.length; i++) {
+    if (phase === "menu") {
+      if (key === RIDERS[i].boost) joined[i] = !joined[i];      // ! means "not"
+    }
+  }
+  refreshPage();
+});
+
+window.addEventListener("keyup", function (event) {
+  keysDown.delete(event.code);
+  if (event.key === "Meta") keysDown.clear();   // Macs forget to say when keys held with Cmd are let go
+  refreshPage();
+});
+
+// Called for every human rider, every frame.
+function readKeys(bike) {
+  bike.steer = 0;
+  if (keysDown.has(bike.rider.left))  bike.steer -= 1;
+  if (keysDown.has(bike.rider.right)) bike.steer += 1;    // both at once cancel out
+  setBoost(bike, keysDown.has(bike.rider.boost));
+}
+
+// Pause if somebody clicks away to another window.
+window.addEventListener("blur", function () { paused = true; keysDown.clear(); refreshPage(); });
+window.addEventListener("focus", function () { paused = false; refreshPage(); });
+
+function goToMenu() {
+  phase = "menu";
+  bikes = [];
+  listArenas();
+}
+
+function pressedSpace() {
+  if (phase === "menu" && canStart()) startMatch();
+  else if (phase === "matchOver") { goToMenu(); }
+}
+
+function canStart() {
+  const people = joined.filter(yes => yes).length;
+  return !namesClash() && (people >= 2 || (people === 1 && fillWithComputers));
+}
+
+// Two people with one name would muddle up the stats.
+function namesClash() {
+  const names = RIDERS.map((rider, i) => nameFor(i).toLowerCase()).filter((name, i) => joined[i]);
+  return new Set(names).size < names.length;      // a Set drops repeats
+}
+
+
+// =====================================================================
+// PART 6: DRAWING THE ARENA
+// Nothing here changes the rules. It only draws what is in memory.
+// =====================================================================
+
+const canvas = document.getElementById("canvas");
+const pen = canvas.getContext("2d");
+canvas.width = WIDTH * 1.5;    // extra detail, for sharp screens
+canvas.height = HEIGHT * 1.5;
+pen.scale(1.5, 1.5);
+
+const SOLID_WIDTH = 6;            // how thick the arena's own walls are
+const EDGE_WIDTH = 4;             // how thick the line round the outside is (half of it shows)
+
+function draw() {
+  pen.fillStyle = "#06141a";
+  pen.fillRect(0, 0, WIDTH, HEIGHT);
+
+  if (showGrid) drawGrid();
+
+  // The edge of the arena
+  pen.strokeStyle = "#3f7f8c";
+  pen.lineWidth = EDGE_WIDTH;
+  pen.strokeRect(0, 0, WIDTH, HEIGHT);
+
+  // The arena's own walls. The editor can give each one a colour.
+  pen.lineWidth = SOLID_WIDTH;
+  pen.lineCap = "round";
+  for (const wall of arena.walls) {
+    pen.strokeStyle = /^#[0-9a-f]{6}$/.test(wall.colour) ? wall.colour : "#c9d6d8";
+    pen.beginPath();
+    pen.moveTo(wall.x1, wall.y1);
+    pen.lineTo(wall.x2, wall.y2);
+    pen.stroke();
+  }
+
+  for (const bike of bikes) drawWall(bike);
+  for (const bike of bikes) if (bike.alive) drawBike(bike);
+}
+
+// Faint lines on the floor, 100 pixels apart. Only for looks.
+function drawGrid() {
+  pen.strokeStyle = "#123038";
+  pen.lineWidth = 1;
+  pen.beginPath();
+  for (let x = 100; x < WIDTH; x += 100)  { pen.moveTo(x, 0); pen.lineTo(x, HEIGHT); }
+  for (let y = 100; y < HEIGHT; y += 100) { pen.moveTo(0, y); pen.lineTo(WIDTH, y); }
+  pen.stroke();
+}
+
+function drawWall(bike) {
+  if (bike.wallOpacity <= 0) return;
+
+  pen.beginPath();
+  for (const point of bike.wall) pen.lineTo(point.x, point.y);
+  pen.lineJoin = "round";
+  pen.lineCap = "round";
+
+  // Two strokes over the same line: a wide faint glow, then the solid line.
+  drawStroke(bike.rider.colour, SETTINGS.lineWidth * 3, 0.2 * bike.wallOpacity);
+  drawStroke(bike.rider.colour, SETTINGS.lineWidth, bike.wallOpacity);
+  pen.globalAlpha = 1;
+}
+
+function drawStroke(colour, width, opacity) {
+  pen.strokeStyle = colour;
+  pen.lineWidth = width;
+  pen.globalAlpha = opacity;
+  pen.stroke();
+}
+
+function drawBike(bike) {
+  pen.save();
+  pen.translate(bike.x, bike.y);
+
+  if (phase === "countdown") {
+    pen.fillStyle = bike.rider.colour;
+    pen.font = "700 30px 'Avenir Next', system-ui, sans-serif";
+    pen.textAlign = "center";
+    pen.fillText(bike.name + (bike.isComputer ? " (computer)" : ""), 0, -34);
+  }
+
+  pen.rotate(toRadians(bike.heading));       // the bike is drawn pointing up
+  pen.translate(0, -SETTINGS.lineWidth / 2);  // put the nose level with the front of the line
+  pen.scale(SETTINGS.bikeSize, SETTINGS.bikeSize);
+  if (bike.isBoosting) {                     // flame out of the back
+    pen.fillStyle = "#ffffff";
+    pen.beginPath(); pen.moveTo(-3, 17); pen.lineTo(0, 30 + Math.random() * 8); pen.lineTo(3, 17); pen.fill();
+  }
+  // A slim dart: nose at the front, tail 18 pixels behind
+  pen.fillStyle = bike.rider.colour;
+  pen.beginPath();
+  pen.moveTo(0, 0); pen.lineTo(4, 8); pen.lineTo(3, 18); pen.lineTo(-3, 18); pen.lineTo(-4, 8);
+  pen.fill();
+  pen.fillStyle = "#ffffff";                 // rider's helmet
+  pen.beginPath(); pen.arc(0, 9, 2, 0, Math.PI * 2); pen.fill();
+  pen.restore();
+}
+
+
+// =====================================================================
+// PART 7: THE PANELS AND MESSAGES
+// =====================================================================
+
+const panels = document.getElementById("panels");
+const overlay = document.getElementById("overlay");
+const title = document.getElementById("title");
+const hint = document.getElementById("hint");
+const menu = document.getElementById("menu");
+const boards = document.getElementById("boards");
+const seats = document.getElementById("seats");
+const arenaList = document.getElementById("arenaList");
+const fileInput = document.getElementById("file");
+
+// Make one panel per rider and remember the bits that change.
+const panelParts = RIDERS.map(function (rider, seat) {
+  const panel = document.createElement("div");
+  panel.style.setProperty("--c", rider.colour);
+  panel.innerHTML = `
+    <div class="row"><input class="name" maxlength="12" list="knownNames" autocomplete="off" spellcheck="false"><span class="score"></span></div>
+    <div class="keys"><kbd></kbd><kbd></kbd><kbd></kbd></div>
+    <div class="status"></div>
+    <div class="tank"><div class="fuel"></div></div>`;
+  const nameBox = panel.querySelector(".name");
+  nameBox.id = "name" + seat;
+  nameBox.setAttribute("aria-label", rider.name + " rider's name");
+  nameBox.addEventListener("focus", () => nameBox.select());
+  nameBox.addEventListener("change", function () {
+    typedNames[seat] = nameBox.value.trim();
+    saveToBrowser("lightbikes.names", typedNames);
+    joined[seat] = true;           // if you've typed your name, you're playing
+    refreshPage();
+  });
+  nameBox.addEventListener("blur", refreshPage);
+  const caps = panel.querySelectorAll("kbd");
+  const codes = [rider.left, rider.boost, rider.right];
+  codes.forEach((code, i) => { caps[i].textContent = keyLabel(code); });
+  panels.append(panel);
+  return { panel, nameBox, caps, codes, score: panel.querySelector(".score"), status: panel.querySelector(".status"), fuel: panel.querySelector(".fuel") };
+});
+
+function keyLabel(code) {
+  const arrows = { ArrowLeft: "←", ArrowUp: "↑", ArrowRight: "→", ArrowDown: "↓" };
+  return arrows[code] || code.replace("Key", "").replace("Digit", "");
+}
+
+seats.addEventListener("click", function () {
+  fillWithComputers = !fillWithComputers;
+  seats.blur();
+  refreshPage();
+});
+
+const gridButton = document.getElementById("gridButton");
+gridButton.addEventListener("click", function () {
+  showGrid = !showGrid;
+  saveToBrowser("lightbikes.grid", showGrid);
+  gridButton.blur();
+  refreshPage();
+});
+
+function refreshPage() {
+  panelParts.forEach(function (part, i) {
+    const bike = bikes.find(b => b.seat === i);
+    let status = "";
+    if (phase === "menu") {
+      status = joined[i] ? "Ready to ride" : "Tap " + keyLabel(RIDERS[i].boost) + " to join";
+    } else if (!bike) {
+      status = "Not playing";
+    } else if (!bike.alive) {
+      status = "Crashed";
+    } else {
+      status = bike.fuel > 0 ? "Boost fuel" : "Out of fuel";
+    }
+    const isIn = phase === "menu" ? joined[i] : Boolean(bike && bike.alive);
+    part.panel.className = "panel" + (isIn ? " in" : "") + ((phase === "racing" || (phase !== "menu" && !bike)) && !isIn ? " out" : "");
+    part.status.textContent = status;
+    part.fuel.style.width = (bike ? bike.fuel / SETTINGS.fuelSeconds : 1) * 100 + "%";
+    part.score.textContent = phase === "menu" ? "" : scores[i];
+    part.nameBox.disabled = phase !== "menu";
+    if (document.activeElement !== part.nameBox) {
+      part.nameBox.value = bike ? bike.name : nameFor(i);
+    }
+    part.caps.forEach((cap, k) => cap.classList.toggle("down", keysDown.has(part.codes[k])));
+  });
+
+  let titleText = "";
+  let hintText = "";
+  const winner = phase === "matchOver" ? champion : bikes.find(bike => bike.alive);
+  const roundSummary = bikes.map(bike => bike.name + " +" + bike.roundPoints).join(", ");
+
+  if (paused) {
+    titleText = "Paused";
+    hintText = "Click here to carry on";
+  } else if (phase === "menu") {
+    titleText = "Plonker 2027";
+    hintText = "Hold left or right to steer. Tap boost to join, and hold it to boost.\n" +
+      "Click a name to change it. First to " + SETTINGS.pointsToWin + " points wins.\n" +
+      (canStart() ? "Press Space to start." : namesClash() ? "Two riders have the same name." : "Waiting for riders.") +
+      (arenaProblem ? "\n" + arenaProblem : "");
+  } else if (phase === "countdown") {
+    titleText = Math.ceil(timer);
+    hintText = arena.name;
+  } else if (phase === "roundOver") {
+    titleText = winner ? winner.name + " wins the round" : "Nobody survived";
+    hintText = roundSummary;
+  } else if (phase === "matchOver") {
+    titleText = winner.name + " wins the game!";
+    hintText = roundSummary + "\nPress Space for the menu.";
+  }
+
+  title.textContent = titleText;
+  title.style.color = winner && (phase === "roundOver" || phase === "matchOver") ? winner.rider.colour : "";
+  hint.textContent = hintText;
+  overlay.hidden = titleText === "";
+  overlay.className = phase === "roundOver" || phase === "matchOver" ? "dim" : "";
+  title.className = phase === "menu" && !paused ? "small" : "";     // leaves room for the boards
+  boards.hidden = phase !== "menu" || paused;
+  menu.hidden = phase !== "menu" || paused;
+  gridButton.textContent = "Grid: " + (showGrid ? "on" : "off");
+  seats.textContent = "Empty seats: " + (fillWithComputers ? "computer riders" : "left empty");
+}
+
+
+// =====================================================================
+// PART 8: LOADING ARENAS FROM THE ARENA EDITOR
+// Files can be damaged or edited by hand, so check before trusting them.
+// =====================================================================
+
+const ARENA_KEY = "lightbike.arenas";     // the editor saves under this same name
+
+// Returns a sentence describing what is wrong, or "" if all is well.
+function findProblem(data) {
+  if (!data || data.format !== "lightbike-arena" || data.version !== 1) return "it isn't an arena file.";
+  if (data.width !== WIDTH || data.height !== HEIGHT) return "it isn't " + WIDTH + " by " + HEIGHT + ".";
+  if (typeof data.name !== "string" || !Array.isArray(data.walls)) return "its name or walls are missing.";
+
+  const isPoint = (x, y) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT;
+  if (!data.walls.every(w => w && isPoint(w.x1, w.y1) && isPoint(w.x2, w.y2))) return "a wall goes outside the arena.";
+  if (!Array.isArray(data.starts) || data.starts.length !== RIDERS.length) return "it needs exactly 4 starting places.";
+
+  for (const start of data.starts) {
+    if (!start || !isPoint(start.x, start.y) || !Object.keys(HEADINGS).includes(start.dir)) return "a starting place is wrong.";
+    if (start.x < 10 || start.x > WIDTH - 10 || start.y < 10 || start.y > HEIGHT - 10) return "a rider starts too close to the edge.";
+    if (data.walls.some(w => distanceToLine(start.x, start.y, w.x1, w.y1, w.x2, w.y2) < 10)) return "a rider starts inside a wall.";
+    if (data.starts.some(other => other !== start && other && distanceBetween(start, other) < 20)) return "two riders start in the same place.";
+  }
+  return "";
+}
+
+// Arenas are kept in the browser's storage by the arena editor. We look
+// again before every round, so new and deleted arenas are noticed.
+// Unfinished ones are marked as drafts, so we leave those out.
+function findArenas() {
+  const saved = Object.values(loadFromBrowser(ARENA_KEY, {})).filter(a => findProblem(a) === "" && a.draft !== true);
+  // If a loaded file has the same name as a saved arena, the file wins.
+  const others = saved.filter(a => !loadedArenas.some(b => b.name === a.name));
+  arenas = [...others, ...loadedArenas];
+}
+
+function pickArena() {
+  findArenas();
+  const chosen = arenas.find(a => a.name === arenaChoice);
+  if (chosen) {
+    arena = chosen;
+  } else if (arenas.length === 0 || arenaChoice === OPEN_ARENA.name) {
+    arena = OPEN_ARENA;
+  } else {
+    // Leave out the one we have just played, unless it is the only one.
+    const fresh = arenas.filter(a => a.name !== arena.name);
+    const pool = fresh.length > 0 ? fresh : arenas;
+    arena = pool[Math.floor(Math.random() * pool.length)];
+  }
+}
+
+// Fills the list on the menu. "Random arena" is always first.
+function listArenas() {
+  findArenas();
+  const names = arenas.map(a => a.name).filter(name => name !== OPEN_ARENA.name);
+  if (arenaChoice !== OPEN_ARENA.name && !names.includes(arenaChoice)) arenaChoice = "";  // it was deleted
+  const options = [new Option("Random arena (" + arenas.length + " saved)", "")];
+  for (const name of [OPEN_ARENA.name, ...names]) options.push(new Option(name, name));
+  arenaList.replaceChildren(...options);
+  arenaList.value = arenaChoice;
+
+  // Show the chosen arena behind the menu.
+  if (phase === "menu") arena = arenas.find(a => a.name === arenaChoice) || OPEN_ARENA;
+}
+
+arenaList.addEventListener("change", function () {
+  arenaChoice = arenaList.value;
+  arenaProblem = "";
+  arenaList.blur();
+  listArenas();
+  refreshPage();
+});
+
+// Look again when the editor saves something, or when we come back to this window.
+window.addEventListener("storage", listArenas);
+window.addEventListener("focus", listArenas);
+
+document.getElementById("load").addEventListener("click", function (event) {
+  event.target.blur();
+  fileInput.click();
+});
+
+fileInput.addEventListener("change", async function () {
+  const file = fileInput.files[0];
+  if (!file) return;
+  let problem = "";
+  try {
+    const data = JSON.parse(await file.text());
+    problem = findProblem(data);
+    if (problem === "") {
+      loadedArenas = loadedArenas.filter(a => a.name !== data.name);
+      loadedArenas.push(data);
+      arenaChoice = data.name;
+      listArenas();
+    }
+  } catch (error) {
+    problem = "it isn't readable.";
+  }
+  arenaProblem = problem ? "Couldn't load " + file.name + ": " + problem : "";
+  fileInput.value = "";      // so the same file can be picked again
+  refreshPage();
+});
+
+
+// =====================================================================
+// PART 9: NAMES AND LIFETIME STATS
+// These are kept in the browser's own storage, so they survive a refresh.
+// Stats belong to a name, not a seat: swap seats and your stats follow you.
+// =====================================================================
+
+const COMPUTER = "Computer riders";    // too long to type, so nobody can pick it
+
+const typedNames = loadFromBrowser("lightbikes.names", ["", "", "", ""]);
+
+// One entry per person, like this:
+//   { name: "Sam", points: 40, rounds: 12, roundsWon: 5, gamesPlayed: 2, gamesWon: 1,
+//     kills: [ { name: "Alex", count: 3 } ] }
+let stats = loadStats();
+
+function nameFor(seat) {
+  return typedNames[seat] || RIDERS[seat].name;    // || means "or, if that's empty"
+}
+
+function loadFromBrowser(key, fallback) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    // Only trust it if it is the same kind of thing we were expecting.
+    // (null means "nothing saved", but typeof null is "object". An old JavaScript oddity!)
+    const sameKind = saved !== null && typeof saved === typeof fallback && Array.isArray(saved) === Array.isArray(fallback);
+    return sameKind ? saved : fallback;
+  } catch (error) {
+    return fallback;
+  }
+}
+
+function loadStats() {
+  const saved = loadFromBrowser("lightbikes.stats", []);
+  // Older versions didn't count games played. We do know they played the ones they won.
+  for (const person of saved) {
+    if (person.gamesPlayed === undefined) person.gamesPlayed = person.gamesWon;
+  }
+  return saved;
+}
+
+function saveToBrowser(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.log("The browser wouldn't save:", error.message);
+  }
+}
+
+// Finds the entry with this name, or adds a new one made from "blank".
+function findOrAdd(list, name, blank) {
+  let entry = list.find(e => e.name.toLowerCase() === name.toLowerCase());
+  if (!entry) {
+    entry = { name: name, ...blank };
+    list.push(entry);
+  }
+  return entry;
+}
+
+// Called once at the end of every round.
+function recordRound() {
+  stats = loadStats();    // in case another window saved
+  for (const bike of bikes) {
+    if (bike.isComputer) continue;
+    const person = findOrAdd(stats, bike.name, { points: 0, rounds: 0, roundsWon: 0, gamesPlayed: 0, gamesWon: 0, kills: [] });
+    person.points += bike.roundPoints;
+    person.rounds += 1;
+    if (bike.alive) person.roundsWon += 1;
+    if (phase === "matchOver") person.gamesPlayed += 1;      // a game only counts once it is finished
+    if (bike === champion) person.gamesWon += 1;
+    for (const victim of bike.kills) {
+      findOrAdd(person.kills, victim.isComputer ? COMPUTER : victim.name, { count: 0 }).count += 1;
+    }
+  }
+  saveToBrowser("lightbikes.stats", stats);
+  listKnownNames();
+}
+
+const statsBox = document.getElementById("statsBox");
+const resetButton = document.getElementById("reset");
+
+function showStats() {
+  const people = [...stats].sort((a, b) => b.points - a.points);   // most points first
+
+  fillTable("totals", ["Player", "Points", "Rounds", "Points per round", "Rounds won", "Games", "Games won", "Kills"],
+    people.map(p => [
+      p.name, p.points, p.rounds, (p.points / p.rounds).toFixed(1), p.roundsWon, p.gamesPlayed, p.gamesWon,
+      countKills(p),
+    ]));
+
+  const victims = people.map(p => p.name);
+  fillTable("killTable", ["Wall owner", ...victims],
+    people.map(p => [p.name, ...victims.map(function (victim) {
+      if (victim === p.name) return "–";
+      const kill = p.kills.find(k => k.name.toLowerCase() === victim.toLowerCase());
+      return kill ? kill.count : 0;
+    })]));
+
+  document.getElementById("statsTables").hidden = people.length === 0;
+  document.getElementById("statsNote").textContent = people.length === 0
+    ? "Nothing yet. Finish a round and it will show up here."
+    : "Kills against computer riders don't count. You need " +
+      SETTINGS.roundsToQualify + " finished rounds to appear on the menu's leaderboards.";
+  resetButton.textContent = "Reset all stats";
+}
+
+function fillTable(id, headings, rows) {
+  const table = document.getElementById(id);
+  table.replaceChildren();
+  [headings, ...rows].forEach(function (cells, rowNumber) {
+    const row = table.insertRow();
+    for (const text of cells) {
+      const cell = document.createElement(rowNumber === 0 ? "th" : "td");
+      cell.textContent = text;
+      row.append(cell);
+    }
+  });
+}
+
+// ----- The leaderboards on the menu -----
+// Each board has a title and a "score": a little function that takes a
+// person and gives back the number to rank them by.
+//
+// TWEAK 9: add a board. Copy the "Games won" line, paste it underneath, then
+// change the title to "Rounds won" and person.gamesWon to person.roundsWon.
+const LEADERBOARDS = [
+  { title: "Total points",     score: person => person.points },
+  { title: "Points per round", score: person => person.points / person.rounds, decimals: 1 },
+  { title: "Kills",            score: countKills },
+  { title: "Games won",        score: person => person.gamesWon },
+];
+
+// Kills against computer riders are saved, but we leave them out of the count.
+function countKills(person) {
+  return person.kills.filter(kill => kill.name !== COMPUTER).reduce((total, kill) => total + kill.count, 0);
+}
+
+function showLeaderboards() {
+  boards.replaceChildren(...LEADERBOARDS.map(function (board) {
+    const best = stats
+      .filter(person => person.rounds >= SETTINGS.roundsToQualify)
+      .map(person => ({ name: person.name, score: board.score(person) }))
+      .filter(entry => entry.score > 0)
+      .sort((a, b) => b.score - a.score)          // biggest first
+      .slice(0, SETTINGS.leaderboardSize);        // keep only the top few
+
+    const box = makeElement("div", "board");
+    box.append(makeElement("h2", "", board.title));
+    if (best.length === 0) {
+      box.append(makeElement("p", "", "Nobody yet. Finish " + SETTINGS.roundsToQualify + " rounds to get on here."));
+      return box;
+    }
+
+    const list = makeElement("ol");
+    for (const entry of best) {
+      // Your place is 1 + the number of people who beat you, so equal scores tie.
+      const place = 1 + best.filter(other => other.score > entry.score).length;
+      const line = makeElement("li", place === 1 ? "top" : "");
+      line.append(makeElement("span", "", place),
+                  makeElement("span", "who", entry.name),
+                  makeElement("span", "", entry.score.toFixed(board.decimals || 0)));
+      list.append(line);
+    }
+    box.append(list);
+    return box;
+  }));
+}
+
+// Makes a piece of the page, such as <div class="board">Hello</div>
+function makeElement(tag, className = "", text = "") {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+// Another window may have saved new stats, so keep the boards up to date.
+window.addEventListener("storage", function () {
+  stats = loadStats();
+  showLeaderboards();
+});
+
+function listKnownNames() {
+  showLeaderboards();      // new stats, so new leaderboards too
+  document.getElementById("knownNames").replaceChildren(...stats.map(p => new Option(p.name)));
+}
+
+document.getElementById("openStats").addEventListener("click", function (event) {
+  event.target.blur();
+  showStats();
+  statsBox.showModal();
+});
+document.getElementById("closeStats").addEventListener("click", () => statsBox.close());
+statsBox.addEventListener("close", () => document.activeElement.blur());
+
+resetButton.addEventListener("click", function () {
+  // The first click asks, the second click does it.
+  if (resetButton.textContent === "Reset all stats") {
+    resetButton.textContent = "Click again to wipe everything";
+    return;
+  }
+  stats = [];
+  saveToBrowser("lightbikes.stats", stats);
+  listKnownNames();
+  showStats();
+});
+
+
+// =====================================================================
+// PART 10: SOUND, AND THE LOOP THAT RUNS EVERYTHING
+// =====================================================================
+
+let speaker = null;
+
+// Slides from one pitch to another. Higher numbers are higher notes.
+function playSound(fromPitch, toPitch, seconds) {
+  if (!SETTINGS.soundOn) return;
+  speaker = speaker || new AudioContext();
+  const now = speaker.currentTime;
+  const note = speaker.createOscillator();
+  const volume = speaker.createGain();
+  note.type = "sawtooth";
+  note.frequency.setValueAtTime(fromPitch, now);
+  note.frequency.exponentialRampToValueAtTime(toPitch, now + seconds);
+  volume.gain.setValueAtTime(0.08, now);
+  volume.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  note.connect(volume).connect(speaker.destination);
+  note.start(now);
+  note.stop(now + seconds);
+}
+
+// The heartbeat of nearly every game ever made: update, draw, repeat.
+let lastTime = performance.now();
+function loop(time) {
+  // Never jump more than a twentieth of a second, even if the computer hiccups.
+  const seconds = Math.max(0, Math.min((time - lastTime) / 1000, 0.05));
+  lastTime = time;
+  if (!paused) update(seconds);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+listKnownNames();
+listArenas();
+paused = !document.hasFocus();
+refreshPage();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

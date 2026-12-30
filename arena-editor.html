@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plonker 2027 arena editor</title>
+
+<!-- ============ STYLE: how the page looks ============ -->
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: #070b14; color: #d7e3f4; font: 16px/1.45 system-ui, sans-serif; }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 20px; max-width: 1700px; margin: 0 auto; padding: 16px 20px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .bar h1 { margin-right: 12px; }
+  .gap { flex: 1; }
+  canvas { display: block; width: 100%; height: auto; border-radius: 4px; touch-action: none; cursor: crosshair; }
+  button, input, select { font: inherit; color: inherit; background: #131c2e; border: 1px solid #33425f; border-radius: 6px; padding: 7px 12px; min-height: 40px; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: #1d2a44; }
+  button:disabled { opacity: .4; cursor: default; }
+  button[aria-pressed="true"] { background: #d7e3f4; border-color: #d7e3f4; color: #070b14; }
+  button.main { background: #1fd1c1; border-color: #1fd1c1; color: #04201d; font-weight: 650; }
+  button.main:hover { background: #5be3d6; }
+  .swatch { width: 34px; height: 34px; min-height: 0; padding: 0; border: 2px solid #070b14; }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  aside section { margin-bottom: 24px; }
+  aside input, aside section > button { width: 100%; margin-bottom: 8px; }
+  #hint, .quiet { color: #93a5c1; font-size: 14px; }
+  #hint { min-height: 22px; margin: 10px 0 0; }
+  #message { min-height: 22px; margin: 4px 0 0; white-space: pre-line; }
+  #message.bad { color: #ff9b8f; }
+  #message.good { color: #7ff0c0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; gap: 6px; margin-bottom: 6px; }
+  li button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 850px) { .app { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+
+<!-- ============ PAGE: the buttons and boxes ============ -->
+<body>
+<div class="app">
+  <main>
+    <div class="bar">
+      <h1>Arena editor</h1>
+      <button data-tool="draw">Draw</button>
+      <button data-tool="move">Move</button>
+      <button data-tool="paint">Paint</button>
+      <button data-tool="erase">Erase</button>
+      <label>Mirror
+        <select id="mirror">
+          <option value="none">Off</option>
+          <option value="sides">Left and right</option>
+          <option value="four">All four corners</option>
+        </select>
+      </label>
+      <span class="gap"></span>
+      <button id="undo">Undo</button>
+      <button id="redo">Redo</button>
+      <button id="clear">Clear walls</button>
+    </div>
+    <div class="bar" id="palette" role="group" aria-label="Wall colour"></div>
+    <canvas id="arena" aria-label="Arena drawing area"></canvas>
+    <p id="hint"></p>
+    <p id="message" role="status"></p>
+  </main>
+
+  <aside>
+    <section>
+      <h2><label for="name">Arena name</label></h2>
+      <input id="name" maxlength="40" autocomplete="off">
+      <button id="save" class="main">Save arena</button>
+      <button id="download">Download a copy</button>
+      <p class="quiet">Saved arenas go straight into the game. Download a copy only if you want a backup or to give it to a friend.</p>
+    </section>
+    <section>
+      <h2>Saved on this computer</h2>
+      <ul id="saved"></ul>
+      <p id="nosaved" class="quiet">Nothing saved yet.</p>
+    </section>
+    <section>
+      <button id="new">New arena</button>
+      <button id="open">Open an arena file</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </section>
+  </aside>
+</div>
+
+<script>
+"use strict";
+
+// ================================================================
+// 1. SETTINGS: the safe place to start tweaking.
+//    Change a value, save this file, refresh the browser.
+// ================================================================
+const GRID = 20;               // Lines snap to this many units. Try 50 or 100 for chunkier arenas.
+
+// The wall colours you can pick, each with a name and a colour code.
+// A code is #RRGGBB: how much red, green and blue, each from 00 to ff.
+// Keep the letters in lower case. The first one is selected at the start.
+const PALETTE = [
+  ["Pale grey", "#c9d6d8"], ["White",     "#ffffff"], ["Grey",   "#7d8b99"], ["Red",    "#ff5252"],
+  ["Dark red",  "#b3261e"], ["Brown",     "#b5651d"], ["Peach",  "#ffab91"], ["Yellow", "#ffd54a"],
+  ["Cream",     "#fff59d"], ["Green",     "#2e9e4f"], ["Mint",   "#1de9b6"], ["Teal",   "#00897b"],
+  ["Blue",      "#2979ff"], ["Indigo",    "#3f51b5"], ["Violet", "#7c4dff"], ["Lilac",  "#b388ff"]
+];
+
+const WALL_THICKNESS = 6;      // Only how thick walls look here
+const GLOW = 14;               // 0 turns the neon glow off
+const FLOOR_COLOUR = "#06141a";
+const GRID_COLOUR = "#10262f";
+const BIKE_COLOURS = ["#35e0ff", "#ff8a1f", "#ff4f9a", "#b9f53d"];   // Players 1 to 4
+const GRAB_DISTANCE = 24;      // How close a click must be to grab something
+const SAFE_DISTANCE = 200;     // Clear space each bike needs in front of it at the start
+
+// These must match the game, so leave them alone unless you change both.
+const WIDTH = 1600;
+const HEIGHT = 900;
+const WALL_COLOUR = "#c9d6d8";   // For the outer edge, and any wall with no colour of its own
+const MAX_WALLS = 500;
+const STORAGE_KEY = "lightbike.arenas";
+
+// ================================================================
+// 2. THE DATA: an arena is just a list of lines and four bikes.
+//    x counts from the left. y counts DOWN from the top.
+// ================================================================
+function blankArena() {
+  return {
+    format: "lightbike-arena",
+    version: 1,
+    name: "My arena",
+    width: WIDTH,
+    height: HEIGHT,
+    walls: [],                                  // each one is { x1, y1, x2, y2, colour }
+    starts: [
+      { x: 200,  y: 200, dir: "right" },
+      { x: 1400, y: 200, dir: "down" },
+      { x: 1400, y: 700, dir: "left" },
+      { x: 200,  y: 700, dir: "up" }
+    ]
+  };
+}
+
+// How far one step moves you in each direction.
+const STEP = { up: [0, -1], right: [1, 0], down: [0, 1], left: [-1, 0] };
+const TURN_RIGHT = { up: "right", right: "down", down: "left", left: "up" };
+
+let arena = blankArena();
+let tool = "draw";
+let colour = PALETTE[0][1];   // The colour picked in the palette
+let drag = null;          // What the mouse is busy with, or null
+let pointer = null;       // Where the mouse is, or null when it's off the arena
+let undoList = [];        // Older copies of the arena
+let redoList = [];        // Copies we stepped back from
+let unsaved = false;
+let openName = null;      // Which saved arena we're editing, if any
+let replaceName = null;   // The arena we've warned is about to be replaced, if any
+
+// ================================================================
+// 3. GEOMETRY: small sums used everywhere else.
+// ================================================================
+const copy = thing => JSON.parse(JSON.stringify(thing));
+const distance = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+function snap(value, max) {
+  const snapped = Math.round(value / GRID) * GRID;
+  return Math.max(0, Math.min(max, snapped));
+}
+
+// The shortest distance from a point to a wall.
+function distanceToWall(x, y, w) {
+  const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+  // "along" is how far down the wall the nearest spot is: 0 is one end, 1 the other.
+  let along = ((x - w.x1) * dx + (y - w.y1) * dy) / (dx * dx + dy * dy);
+  along = Math.max(0, Math.min(1, along));
+  return distance(x, y, w.x1 + along * dx, w.y1 + along * dy);
+}
+
+function sameWall(a, b) {
+  return (a.x1 === b.x1 && a.y1 === b.y1 && a.x2 === b.x2 && a.y2 === b.y2) ||
+         (a.x1 === b.x2 && a.y1 === b.y2 && a.x2 === b.x1 && a.y2 === b.y1);
+}
+
+// Returns the wall plus any reflections the Mirror menu asks for.
+function withMirrors(w) {
+  const mode = document.getElementById("mirror").value;
+  const flipX = v => ({ x1: WIDTH - v.x1, y1: v.y1, x2: WIDTH - v.x2, y2: v.y2, colour: v.colour });
+  const flipY = v => ({ x1: v.x1, y1: HEIGHT - v.y1, x2: v.x2, y2: HEIGHT - v.y2, colour: v.colour });
+  let all = [w];
+  if (mode !== "none") all = all.concat(all.map(flipX));
+  if (mode === "four") all = all.concat(all.map(flipY));
+  return all;
+}
+
+// ================================================================
+// 4. DRAWING: paints the whole picture again after every change.
+// ================================================================
+const canvas = document.getElementById("arena");
+const pen = canvas.getContext("2d");
+canvas.width = WIDTH * 2;      // Twice the detail, so lines stay sharp on a Mac screen
+canvas.height = HEIGHT * 2;
+pen.scale(2, 2);
+
+function line(x1, y1, x2, y2) {
+  pen.beginPath();
+  pen.moveTo(x1, y1);
+  pen.lineTo(x2, y2);
+  pen.stroke();
+}
+
+function drawWall(w, wallColour, thickness = WALL_THICKNESS) {
+  pen.strokeStyle = pen.shadowColor = wallColour;
+  pen.shadowBlur = GLOW;
+  pen.lineWidth = thickness;
+  pen.lineCap = "round";
+  line(w.x1, w.y1, w.x2, w.y2);
+  pen.shadowBlur = 0;
+}
+
+function drawBike(start, number) {
+  const [sx, sy] = STEP[start.dir];
+  pen.fillStyle = pen.strokeStyle = BIKE_COLOURS[number];
+  // A dashed line shows the space the bike needs in front of it.
+  pen.lineWidth = 2;
+  pen.setLineDash([6, 8]);
+  line(start.x, start.y, start.x + sx * SAFE_DISTANCE, start.y + sy * SAFE_DISTANCE);
+  pen.setLineDash([]);
+  // An arrowhead, then the player number.
+  pen.beginPath();
+  pen.moveTo(start.x + sx * 34, start.y + sy * 34);
+  pen.lineTo(start.x + sy * 17, start.y + sx * 17);
+  pen.lineTo(start.x - sy * 17, start.y - sx * 17);
+  pen.fill();
+  pen.beginPath();
+  pen.arc(start.x, start.y, 18, 0, Math.PI * 2);
+  pen.fill();
+  pen.fillStyle = "#04101a";
+  pen.font = "bold 22px system-ui, sans-serif";
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  pen.fillText(number + 1, start.x, start.y + 1);
+}
+
+function draw() {
+  pen.fillStyle = FLOOR_COLOUR;
+  pen.fillRect(0, 0, WIDTH, HEIGHT);
+
+  pen.strokeStyle = GRID_COLOUR;
+  pen.lineWidth = 1;
+  for (let x = GRID; x < WIDTH; x += GRID) line(x, 0, x, HEIGHT);
+  for (let y = GRID; y < HEIGHT; y += GRID) line(0, y, WIDTH, y);
+
+  // The outer edge is always solid in the game.
+  pen.strokeStyle = WALL_COLOUR;
+  pen.lineWidth = WALL_THICKNESS;
+  pen.strokeRect(WALL_THICKNESS / 2, WALL_THICKNESS / 2, WIDTH - WALL_THICKNESS, HEIGHT - WALL_THICKNESS);
+
+  // Erase and Paint outline the wall you're about to change.
+  const picking = (tool === "erase" || tool === "paint") && pointer;
+  const target = picking ? findWall(pointer.x, pointer.y) : -1;
+  arena.walls.forEach((w, i) => {
+    if (i === target) {
+      drawWall(w, "#ffffff", WALL_THICKNESS + 12);
+      drawWall(w, FLOOR_COLOUR, WALL_THICKNESS + 6);
+    }
+    drawWall(w, i === target && tool === "paint" ? colour : w.colour || WALL_COLOUR);
+  });
+  arena.starts.forEach(drawBike);
+
+  if (tool === "move") {       // Show handles on the ends of walls
+    pen.fillStyle = "#ffd54a";
+    for (const w of arena.walls) {
+      pen.fillRect(w.x1 - 6, w.y1 - 6, 12, 12);
+      pen.fillRect(w.x2 - 6, w.y2 - 6, 12, 12);
+    }
+  }
+  if (drag && drag.kind === "draw") {
+    withMirrors(drag.wall).forEach(w => drawWall(w, colour));
+  } else if (tool === "draw" && pointer) {
+    pen.fillStyle = colour;
+    pen.beginPath();
+    pen.arc(snap(pointer.x, WIDTH), snap(pointer.y, HEIGHT), 6, 0, Math.PI * 2);
+    pen.fill();
+  }
+}
+
+// ================================================================
+// 5. MOUSE: press starts a drag, move updates it, release ends it.
+// ================================================================
+function mousePosition(event) {
+  const box = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - box.left) * WIDTH / box.width,
+    y: (event.clientY - box.top) * HEIGHT / box.height
+  };
+}
+
+// Returns the position of the nearest wall in the list, or -1 for "none".
+function findWall(x, y) {
+  let best = -1, bestDistance = GRAB_DISTANCE;
+  arena.walls.forEach((w, i) => {
+    const d = distanceToWall(x, y, w);
+    if (d < bestDistance) { best = i; bestDistance = d; }
+  });
+  return best;
+}
+
+// In Move mode: which bike or wall end is under the mouse?
+function findHandle(x, y) {
+  const bike = arena.starts.findIndex(s => distance(x, y, s.x, s.y) < GRAB_DISTANCE);
+  if (bike >= 0) return { kind: "bike", item: arena.starts[bike] };
+  let best = null, bestDistance = GRAB_DISTANCE;
+  for (const w of arena.walls) {
+    for (const end of ["1", "2"]) {
+      const d = distance(x, y, w["x" + end], w["y" + end]);
+      if (d < bestDistance) { best = { kind: "end", item: w, end }; bestDistance = d; }
+    }
+  }
+  return best;
+}
+
+canvas.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || drag) return;
+  document.activeElement.blur();
+  pointer = mousePosition(event);
+  const { x, y } = pointer;
+
+  if (tool === "draw") {
+    const sx = snap(x, WIDTH), sy = snap(y, HEIGHT);
+    drag = { kind: "draw", wall: { x1: sx, y1: sy, x2: sx, y2: sy, colour } };
+  } else if (tool === "move") {
+    drag = findHandle(x, y);
+    if (drag) { drag.before = copy(arena); drag.moved = false; }
+  } else {
+    const i = findWall(x, y);
+    if (i >= 0) {
+      const before = copy(arena);
+      if (tool === "erase") arena.walls.splice(i, 1);
+      else arena.walls[i].colour = colour;
+      changed(before);
+    }
+  }
+  if (drag) canvas.setPointerCapture(event.pointerId);
+  draw();
+});
+
+canvas.addEventListener("pointermove", event => {
+  pointer = mousePosition(event);
+  if (drag) {
+    let x = snap(pointer.x, WIDTH), y = snap(pointer.y, HEIGHT);
+    if (drag.kind === "draw") {
+      const w = drag.wall;
+      if (event.shiftKey) {    // Shift keeps the line perfectly straight
+        if (Math.abs(x - w.x1) > Math.abs(y - w.y1)) y = w.y1; else x = w.x1;
+      }
+      w.x2 = x; w.y2 = y;
+    } else if (drag.kind === "bike") {
+      if (x !== drag.item.x || y !== drag.item.y) drag.moved = true;
+      drag.item.x = x; drag.item.y = y;
+    } else {
+      const w = drag.item, end = drag.end, other = end === "1" ? "2" : "1";
+      const squashed = x === w["x" + other] && y === w["y" + other];
+      if (!squashed) {
+        if (x !== w["x" + end] || y !== w["y" + end]) drag.moved = true;
+        w["x" + end] = x; w["y" + end] = y;
+      }
+    }
+  }
+  draw();
+});
+
+canvas.addEventListener("pointerup", () => {
+  if (!drag) return;
+  const finished = drag;
+  drag = null;
+
+  if (finished.kind === "draw") {
+    const w = finished.wall;
+    const hasLength = w.x1 !== w.x2 || w.y1 !== w.y2;
+    if (hasLength) addWalls(withMirrors(w));
+  } else if (finished.moved) {
+    changed(finished.before);
+  } else if (finished.kind === "bike") {      // A click without a drag turns the bike
+    finished.item.dir = TURN_RIGHT[finished.item.dir];
+    changed(finished.before);
+  }
+  draw();
+});
+
+canvas.addEventListener("pointercancel", () => {
+  if (drag && drag.before) arena = drag.before;
+  drag = null;
+  draw();
+});
+canvas.addEventListener("pointerleave", () => { pointer = null; draw(); });
+
+function addWalls(walls) {
+  const before = copy(arena);
+  for (const w of walls) {
+    if (!arena.walls.some(existing => sameWall(existing, w))) arena.walls.push(w);
+  }
+  if (arena.walls.length > MAX_WALLS) {
+    arena = before;
+    say(`That's the limit of ${MAX_WALLS} walls. Erase some to add more.`, "bad");
+  } else if (arena.walls.length > before.walls.length) {
+    changed(before);
+  }
+}
+
+// ================================================================
+// 6. UNDO: keep a copy of the arena from before each change.
+// ================================================================
+function changed(before) {
+  undoList.push({ arena: before, swapped: false });
+  redoList = [];
+  unsaved = true;
+  say("");
+  refresh();
+}
+
+// "swapped" steps are where a whole different arena was opened, so going
+// back over one brings back the old arena's name as well as its walls.
+function stepBack(from, to) {
+  if (!from.length || drag) return;
+  const step = from.pop();
+  to.push({ arena: copy(arena), swapped: step.swapped, openName });
+  const name = arena.name;
+  arena = step.arena;
+  if (step.swapped) {
+    openName = step.openName;
+    document.getElementById("name").value = arena.name;
+  } else {
+    arena.name = name;           // Otherwise undo is for drawing, so keep the typed name
+  }
+  unsaved = true;
+  say("");
+  refresh();
+}
+const undo = () => stepBack(undoList, redoList);
+const redo = () => stepBack(redoList, undoList);
+
+// ================================================================
+// 7. CHECKS: is this arena fair enough to play?
+//    Returns a list of problems. An empty list means it's good.
+// ================================================================
+function findProblems(a) {
+  const problems = [];
+  a.starts.forEach((s, i) => {
+    const player = "Player " + (i + 1);
+    const [sx, sy] = STEP[s.dir];
+    let blocked = false;
+    // Walk forwards from the bike, a few units at a time, looking for trouble.
+    for (let step = 0; step <= SAFE_DISTANCE; step += 5) {
+      const x = s.x + sx * step, y = s.y + sy * step;
+      const outside = x < 10 || y < 10 || x > WIDTH - 10 || y > HEIGHT - 10;
+      if (outside || a.walls.some(w => distanceToWall(x, y, w) < 15)) blocked = true;
+    }
+    if (blocked) problems.push(`${player} starts on a wall or too close to one. Move or turn the bike so its dashed line is clear.`);
+    a.starts.forEach((other, j) => {
+      if (j > i && distance(s.x, s.y, other.x, other.y) < 60) {
+        problems.push(`${player} and Player ${j + 1} start on top of each other.`);
+      }
+    });
+  });
+  return problems;
+}
+
+// Files can come from anyone, so check every part before trusting one.
+function readArena(text) {
+  let a;
+  try { a = JSON.parse(text); } catch { throw new Error("That file isn't an arena."); }
+  if (!a || a.format !== "lightbike-arena") throw new Error("That file isn't an arena.");
+  if (a.version !== 1) throw new Error("That arena was made with a different version of the editor.");
+  if (a.width !== WIDTH || a.height !== HEIGHT) throw new Error(`That arena isn't ${WIDTH} by ${HEIGHT}, so it won't fit the game.`);
+  const okX = v => Number.isFinite(v) && v >= 0 && v <= WIDTH;
+  const okY = v => Number.isFinite(v) && v >= 0 && v <= HEIGHT;
+  const wallsOk = Array.isArray(a.walls) && a.walls.length <= MAX_WALLS && a.walls.every(w =>
+    w && okX(w.x1) && okY(w.y1) && okX(w.x2) && okY(w.y2) && (w.x1 !== w.x2 || w.y1 !== w.y2));
+  const startsOk = Array.isArray(a.starts) && a.starts.length === 4 && a.starts.every(s =>
+    s && okX(s.x) && okY(s.y) && Object.hasOwn(STEP, s.dir));
+  if (!wallsOk || !startsOk) throw new Error("That arena file is damaged.");
+  return {
+    ...blankArena(),
+    name: String(a.name || "My arena").slice(0, 40),
+    walls: a.walls.map(w => ({
+      x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2,
+      // Arenas made before colours existed get the plain one.
+      colour: /^#[0-9a-f]{6}$/.test(w.colour) ? w.colour : WALL_COLOUR
+    })),
+    starts: a.starts.map(({ x, y, dir }) => ({ x, y, dir }))
+  };
+}
+
+// ================================================================
+// 8. SAVING: saved arenas stay in this browser, where the game finds them.
+// ================================================================
+function loadSaved() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
+}
+
+function storeSaved(all) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); return true; } catch { return false; }
+}
+
+// An arena with problems is marked as a draft, and the game leaves drafts out.
+function markDraft(a) {
+  if (findProblems(a).length) a.draft = true;
+  else delete a.draft;
+}
+
+// Arenas saved by older versions of this editor were never marked, so do it now.
+function markOldArenas() {
+  const all = loadSaved();
+  for (const name of Object.keys(all)) {
+    try { all[name] = readArena(JSON.stringify(all[name])); markDraft(all[name]); }
+    catch { /* A damaged one: leave it alone. The game skips it. */ }
+  }
+  storeSaved(all);
+}
+
+// Reads the name box. Returns false if it's empty.
+function takeName() {
+  arena.name = document.getElementById("name").value.trim();
+  if (arena.name) return true;
+  say("Give your arena a name first.", "bad");
+  document.getElementById("name").focus();
+  return false;
+}
+
+function saveArena() {
+  if (!takeName()) return;
+  const all = loadSaved();
+  const wouldReplace = Object.hasOwn(all, arena.name) && arena.name !== openName;
+  if (wouldReplace && replaceName !== arena.name) {
+    replaceName = arena.name;    // Remember we've warned about this one
+    say(`You already have an arena called "${arena.name}". Click Save arena again to replace it, or change the name.`, "bad");
+    return;
+  }
+  replaceName = null;
+  markDraft(arena);
+  all[arena.name] = arena;
+  if (!storeSaved(all)) {
+    say("This browser wouldn't save the arena. Use Download a copy to keep it as a file.", "bad");
+    return;
+  }
+  openName = arena.name;
+  unsaved = false;
+  refresh();
+  if (arena.draft) say("Saved as a draft. It'll join the game once you fix this and save again:\n" + findProblems(arena).join("\n"), "bad");
+  else say(`Saved. "${arena.name}" is now in the game.`, "good");
+}
+
+function downloadArena() {
+  if (!takeName()) return;
+  const problems = findProblems(arena);
+  if (problems.length) { say(problems.join("\n"), "bad"); return; }
+  delete arena.draft;
+  const fileName = (arena.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "arena") + ".arena.json";
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([JSON.stringify(arena, null, 2)], { type: "application/json" }));
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  say(`Downloaded ${fileName}.`, "good");
+}
+
+// Swaps in a different arena. The old one goes on the undo list, so nothing is lost.
+function openArena(next, savedAs) {
+  undoList.push({ arena: copy(arena), swapped: true, openName });
+  redoList = [];
+  arena = next;
+  openName = savedAs;
+  replaceName = null;
+  unsaved = false;
+  document.getElementById("name").value = arena.name;
+  say("");
+  refresh();
+}
+
+// ================================================================
+// 9. BUTTONS AND KEYS: connect the page to the code above.
+// ================================================================
+const HINTS = {
+  draw: "Drag to draw a wall. Hold Shift to keep it straight.",
+  move: "Drag a bike or a yellow wall end to move it. Click a bike to turn it.",
+  paint: "Pick a colour, then click a wall to repaint it.",
+  erase: "Click a wall to remove it."
+};
+
+function say(text, mood = "") {
+  const box = document.getElementById("message");
+  box.textContent = text;
+  box.className = mood;
+}
+
+function setTool(next) {
+  if (drag) return;
+  tool = next;
+  refresh();
+}
+
+// Bring everything on the page up to date.
+function refresh() {
+  document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === tool));
+  document.querySelectorAll(".swatch").forEach(b => b.setAttribute("aria-pressed", b.dataset.colour === colour));
+  document.getElementById("hint").textContent = HINTS[tool];
+  document.getElementById("undo").disabled = !undoList.length;
+  document.getElementById("redo").disabled = !redoList.length;
+  document.getElementById("clear").disabled = !arena.walls.length;
+
+  const list = document.getElementById("saved");
+  const all = loadSaved();
+  const names = Object.keys(all).sort();
+  list.replaceChildren(...names.map(name => {
+    const row = document.createElement("li");
+    const open = document.createElement("button");
+    open.textContent = name + (all[name].draft ? " (draft)" : "");
+    open.title = "Open " + name;
+    open.addEventListener("click", () => {
+      try { openArena(readArena(JSON.stringify(all[name])), name); } catch (error) { say(error.message, "bad"); }
+    });
+    const remove = document.createElement("button");
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", "Delete " + name);
+    remove.addEventListener("click", () => {
+      if (remove.textContent === "Delete") {     // First click asks, second click deletes
+        remove.textContent = "Sure?";
+        say(`Click again to delete "${name}" for good.`, "bad");
+        return;
+      }
+      const latest = loadSaved();
+      delete latest[name];
+      storeSaved(latest);
+      say(`Deleted "${name}".`);
+      if (openName === name) { openName = null; unsaved = true; }
+      refresh();
+    });
+    row.append(open, remove);
+    return row;
+  }));
+  document.getElementById("nosaved").hidden = names.length > 0;
+  draw();
+}
+
+// Make one button for each colour in the palette.
+for (const [name, code] of PALETTE) {
+  const swatch = document.createElement("button");
+  swatch.className = "swatch";
+  swatch.dataset.colour = code;
+  swatch.style.background = code;
+  swatch.title = name;
+  swatch.setAttribute("aria-label", name);
+  swatch.addEventListener("click", () => {
+    colour = code;
+    if (tool !== "paint") tool = "draw";     // Picking a colour means you want to use it
+    refresh();
+  });
+  document.getElementById("palette").append(swatch);
+}
+
+const onClick = (id, action) => document.getElementById(id).addEventListener("click", action);
+document.querySelectorAll("[data-tool]").forEach(b => b.addEventListener("click", () => setTool(b.dataset.tool)));
+onClick("undo", undo);
+onClick("redo", redo);
+onClick("clear", () => { const before = copy(arena); arena.walls = []; changed(before); });
+onClick("save", saveArena);
+onClick("download", downloadArena);
+onClick("new", () => {
+  openArena(blankArena(), null);
+  setTool("draw");
+  say("New arena started. Undo brings the last one back.", "good");
+});
+onClick("open", () => document.getElementById("file").click());
+
+document.getElementById("name").addEventListener("input", event => {
+  arena.name = event.target.value;
+  replaceName = null;
+  unsaved = true;
+});
+
+document.getElementById("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    openArena(readArena(await file.text()), null);
+  } catch (error) { say(error.message, "bad"); }
+});
+
+window.addEventListener("keydown", event => {
+  if (event.target.matches("input, select")) return;     // Don't steal keys while typing a name
+  const key = event.key.toLowerCase();
+  if (event.metaKey || event.ctrlKey) {
+    if (key === "z") { event.preventDefault(); event.shiftKey ? redo() : undo(); }
+    return;
+  }
+  if (key === "d") setTool("draw");
+  if (key === "m") setTool("move");
+  if (key === "p") setTool("paint");
+  if (key === "e") setTool("erase");
+});
+
+window.addEventListener("beforeunload", event => { if (unsaved) event.preventDefault(); });
+
+document.getElementById("name").value = arena.name;
+markOldArenas();
+refresh();
+</script>
+</body>
+</html>
