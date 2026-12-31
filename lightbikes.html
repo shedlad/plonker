@@ -82,6 +82,13 @@
   h1.small { font-size: clamp(30px, 5vw, 60px); }
   #boards { width: 100%; max-width: 1000px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   #boards[hidden] { display: none; }
+  #legend {
+    width: 100%; max-width: 1000px; padding: 10px 14px; background: #12303ae6; border-radius: 6px; text-shadow: none;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 14px;
+  }
+  #legend[hidden] { display: none; }
+  #legend h2 { font-size: 17px; }
+  #legend b { color: #ffe08a; font-size: 18px; }
   .board { padding: 10px 14px; background: #12303ae6; border-radius: 6px; text-align: left; text-shadow: none; }
   .board h2 { font-size: 17px; margin-bottom: 4px; }
   .board p { margin: 0; font-size: 15px; }
@@ -126,6 +133,7 @@
       <button id="openStats">Stats</button>
       <input id="file" type="file" accept=".json" hidden>
     </div>
+    <div id="legend"></div>
     <div id="boards"></div>
   </div>
 </div>
@@ -776,6 +784,7 @@ const title = document.getElementById("title");
 const hint = document.getElementById("hint");
 const menu = document.getElementById("menu");
 const boards = document.getElementById("boards");
+const legend = document.getElementById("legend");
 const seats = document.getElementById("seats");
 const arenaList = document.getElementById("arenaList");
 const fileInput = document.getElementById("file");
@@ -862,7 +871,7 @@ function refreshPage() {
   } else if (phase === "menu") {
     titleText = "Plonker 2027";
     hintText = "Hold left or right to steer. Tap boost to join, and hold it to boost.\n" +
-      "Click a name to change it. First to " + SETTINGS.pointsToWin + " points wins.\n" +
+      "Click a name to change it.\n" +
       (canStart() ? "Press Space to start." : namesClash() ? "Two riders have the same name." : "Waiting for riders.") +
       (arenaProblem ? "\n" + arenaProblem : "");
   } else if (phase === "countdown") {
@@ -883,6 +892,7 @@ function refreshPage() {
   overlay.className = phase === "roundOver" || phase === "matchOver" ? "dim" : "";
   title.className = phase === "menu" && !paused ? "small" : "";     // leaves room for the boards
   boards.hidden = phase !== "menu" || paused;
+  legend.hidden = boards.hidden;
   menu.hidden = phase !== "menu" || paused;
   gridButton.textContent = "Grid: " + (showGrid ? "on" : "off");
   seats.textContent = "Empty seats: " + (fillWithComputers ? "computer riders" : "left empty");
@@ -1160,6 +1170,23 @@ function showLeaderboards() {
   }));
 }
 
+// Explains the points on the menu. It reads the numbers from SETTINGS, so if
+// you change the scoring up there, this changes too.
+function showLegend() {
+  const places = ["1st", "2nd", "3rd", "4th"];
+  const lines = [
+    ...places.map((place, i) => [place, SETTINGS.placePoints[i]]),
+    ["Someone hits your wall", "+" + SETTINGS.bonusPoints],
+    ["You hit your own wall", "no place points"],
+    ["Points to win", SETTINGS.pointsToWin],
+  ];
+  legend.replaceChildren(makeElement("h2", "", "Points"), ...lines.map(function ([label, points]) {
+    const item = makeElement("span", "", label + " ");
+    item.append(makeElement("b", "", points));
+    return item;
+  }));
+}
+
 // Makes a piece of the page, such as <div class="board">Hello</div>
 function makeElement(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -1234,6 +1261,7 @@ function loop(time) {
   requestAnimationFrame(loop);
 }
 
+showLegend();
 listKnownNames();
 listArenas();
 paused = !document.hasFocus();
