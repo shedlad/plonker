@@ -283,6 +283,7 @@ function startRound() {
       // Our wall is a list of points, joined up like a dot-to-dot.
       // The last point is always where the bike is now.
       wall: [{ x: start.x, y: start.y }, { x: start.x, y: start.y }],
+      hitOwnWall: false,       // true if we crash into ourselves, which scores nothing
       wallRemoved: false,
       wallOpacity: 1,          // fades to 0 once the wall is removed
     };
@@ -384,7 +385,9 @@ function moveOneStep(bike, distance) {
     return;
   }
   crash(bike, hit);
-  if (hit !== bike) {                        // no prizes for hitting your own wall
+  if (hit === bike) {
+    bike.hitOwnWall = true;                  // remembered for the scoring
+  } else {
     hit.kills.push(bike);
     addPoints(hit, SETTINGS.bonusPoints);
   }
@@ -463,6 +466,7 @@ function scorePlaces(crashed) {
   const stillRacing = bikes.filter(bike => bike.alive).length;
   const place = stillRacing + crashed.length;
   for (const bike of crashed) {
+    if (bike.hitOwnWall) continue;                      // no points for crashing into yourself
     addPoints(bike, SETTINGS.placePoints[place - 1]);   // lists count from 0, so 1st is [0]
   }
 }
