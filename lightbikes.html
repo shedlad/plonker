@@ -42,8 +42,14 @@
     font: 500 16px/1.4 "Avenir Next", system-ui, sans-serif;
   }
 
+  /* The reminder only shows on the menu, so the arena can be bigger during a game. */
+  #reminder { margin: 0; padding: 8px 16px; background: #ffe08a; color: #0b2027; border-radius: 6px; text-align: center; }
+  #reminder[hidden] { display: none; }
+  body { --used: 172px; }
+  body.on-menu { --used: 248px; }
+
   /* The four rider panels. --c is each rider's colour, set by the JavaScript. */
-  #panels, #arena { width: min(100%, 1280px, (100vh - 172px) * 16 / 9); min-width: min(100%, 560px); }
+  #panels, #arena { width: min(100%, 1280px, (100vh - var(--used)) * 16 / 9); min-width: min(100%, 560px); }
   #panels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .panel { padding: 8px 12px 10px; background: #12303a; border-radius: 6px; }
   .panel.in { background: color-mix(in srgb, var(--c) 24%, #12303a); }
@@ -62,6 +68,10 @@
     background: #0b2027; border-radius: 4px; box-shadow: 0 2px 0 #06141a;
   }
   kbd.down { background: var(--c); color: #06141a; }
+  /* On the menu, the reset button sits where the fuel bar goes during a game. */
+  .on-menu .tank, body:not(.on-menu) .reset { display: none; }
+  .reset { width: 100%; min-height: 30px; margin-top: 4px; padding: 2px 6px; font-size: 14px; }
+  .reset[hidden] { display: block; visibility: hidden; }    /* keeps its space, so the tiles stay level */
   .status { font-size: 14px; white-space: nowrap; margin-top: 4px; }
 
   .tank { height: 8px; margin-top: 4px; background: #0b2027; border-radius: 4px; overflow: hidden; }
@@ -119,6 +129,7 @@
 </head>
 <body>
 
+<p id="reminder"><b>Before you start:</b> click each player's name below and type your own, so your points go to the right person.</p>
 <div id="panels"></div>
 <div id="arena">
   <canvas id="canvas"></canvas>
@@ -797,7 +808,8 @@ const panelParts = RIDERS.map(function (rider, seat) {
     <div class="row"><input class="name" maxlength="12" list="knownNames" autocomplete="off" spellcheck="false"><span class="score"></span></div>
     <div class="keys"><kbd></kbd><kbd></kbd><kbd></kbd></div>
     <div class="status"></div>
-    <div class="tank"><div class="fuel"></div></div>`;
+    <div class="tank"><div class="fuel"></div></div>
+    <button class="reset"></button>`;
   const nameBox = panel.querySelector(".name");
   nameBox.id = "name" + seat;
   nameBox.setAttribute("aria-label", rider.name + " rider's name");
@@ -809,11 +821,19 @@ const panelParts = RIDERS.map(function (rider, seat) {
     refreshPage();
   });
   nameBox.addEventListener("blur", refreshPage);
+  const resetSeat = panel.querySelector(".reset");
+  resetSeat.addEventListener("click", function () {
+    joined[seat] = false;          // nobody is sitting here now
+    typedNames[seat] = "";         // so go back to the usual name
+    saveToBrowser("lightbikes.names", typedNames);
+    resetSeat.blur();
+    refreshPage();
+  });
   const caps = panel.querySelectorAll("kbd");
   const codes = [rider.left, rider.boost, rider.right];
   codes.forEach((code, i) => { caps[i].textContent = keyLabel(code); });
   panels.append(panel);
-  return { panel, nameBox, caps, codes, score: panel.querySelector(".score"), status: panel.querySelector(".status"), fuel: panel.querySelector(".fuel") };
+  return { panel, nameBox, resetSeat, caps, codes, score: panel.querySelector(".score"), status: panel.querySelector(".status"), fuel: panel.querySelector(".fuel") };
 });
 
 function keyLabel(code) {
@@ -854,6 +874,9 @@ function refreshPage() {
     part.fuel.style.width = (bike ? bike.fuel / SETTINGS.fuelSeconds : 1) * 100 + "%";
     part.score.textContent = phase === "menu" ? "" : scores[i];
     part.nameBox.disabled = phase !== "menu";
+    part.resetSeat.hidden = phase !== "menu" || (!joined[i] && !typedNames[i]);
+    part.resetSeat.textContent = fillWithComputers ? "Reset to computer" : "Clear seat";
+    part.resetSeat.setAttribute("aria-label", part.resetSeat.textContent + ": " + nameFor(i));
     if (document.activeElement !== part.nameBox) {
       part.nameBox.value = bike ? bike.name : nameFor(i);
     }
@@ -871,7 +894,6 @@ function refreshPage() {
   } else if (phase === "menu") {
     titleText = "Plonker 2027";
     hintText = "Hold left or right to steer. Tap boost to join, and hold it to boost.\n" +
-      "Click a name to change it.\n" +
       (canStart() ? "Press Space to start." : namesClash() ? "Two riders have the same name." : "Waiting for riders.") +
       (arenaProblem ? "\n" + arenaProblem : "");
   } else if (phase === "countdown") {
@@ -893,6 +915,8 @@ function refreshPage() {
   title.className = phase === "menu" && !paused ? "small" : "";     // leaves room for the boards
   boards.hidden = phase !== "menu" || paused;
   legend.hidden = boards.hidden;
+  document.getElementById("reminder").hidden = phase !== "menu";
+  document.body.classList.toggle("on-menu", phase === "menu");
   menu.hidden = phase !== "menu" || paused;
   gridButton.textContent = "Grid: " + (showGrid ? "on" : "off");
   seats.textContent = "Empty seats: " + (fillWithComputers ? "computer riders" : "left empty");
